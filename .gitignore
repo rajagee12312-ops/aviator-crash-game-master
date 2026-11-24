@@ -1,21 +1,38 @@
 # See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
 
 # dependencies
-/node_modules
+node_modules/
 /.vercel
 /.pnp
 .pnp.js
 
 # testing
-/coverage
+coverage/
 
 # production
-/build
+build/
+dist/
+out/
 
 # misc
 .DS_Store
+.vercelrc
+
+# local environment and credentials
 .env
 .env.*
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.secret
+*.secrets
+credentials*.json
+secrets*.json
+service-account*.json
 
 npm-debug.log*
 yarn-debug.log*
