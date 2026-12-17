@@ -41,8 +41,12 @@
   "scripts": {
     "start": "react-app-rewired start",
     "server": "node server.js",
+    "server:local": "node -e \"process.env.NODE_ENV='development';process.env.MONGODB_URI='mongodb://127.0.0.1:27017/aviator_crash';process.env.MONGODB_DB='aviator_crash';process.env.DEMO_STORAGE='';require('./server.js')\"",
+    "server:atlas": "node -e \"process.env.DEMO_STORAGE='';require('./server.js')\"",
+    "prediction:server": "node prediction-desk-server.js",
     "build": "node -e \"process.env.GENERATE_SOURCEMAP='false'; process.argv=['node','react-app-rewired','build']; require('./node_modules/react-app-rewired/bin/index.js')\"",
     "test:server": "node --test server.test.js",
+    "test:mongo": "node -r dotenv/config --test server.mongo.test.js",
     "start1": "set PORT=4002 && react-scripts start",
     "build1": "react-scripts build",
     "test": "react-scripts test",

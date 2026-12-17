@@ -1,15 +1,58 @@
 const express = require("express");
 const cors = require("cors");
 const http = require("http");
+const path = require("path");
 const { Server } = require("socket.io");
 const crypto = require("crypto");
 const { MongoClient } = require("mongodb");
+const { loadGameHistory, persistCompletedRound } = require("./game-history-store");
+const {
+  gameEngines,
+  getBuiltInGames,
+  isValidGameMetadata,
+  toPublicGame,
+} = require("./game-registry");
+const {
+  loadPersonalBetHistory,
+  loadUnresolvedBetRecords,
+  persistBetRecord,
+  toPersonalBetRecord,
+} = require("./bet-history-store");
+const {
+  completePrediction,
+  createPrediction,
+  emptyPredictionStats,
+  loadPredictionHistory,
+  persistPrediction,
+  persistPredictionResult,
+} = require("./prediction-history-store");
 require("dotenv").config();
 const app = express();
 const server = http.createServer(app);
 let mongoClient = null;
 let accountsCollection = null;
 let sessionsCollection = null;
+let gameCatalogSettingsCollection = null;
+let gameCatalogEntriesCollection = null;
+let gameHistoryCollection = null;
+let betRecordsCollection = null;
+let gameHistoryPersistenceHealthy = false;
+let betRecordsPersistenceHealthy = false;
+let predictionHistoryCollection = null;
+let predictionHistoryPersistenceHealthy = false;
+let currentPrediction = null;
+let predictionStats = emptyPredictionStats();
+let demoPrecomputedCrashAt = null;
+const gameCatalogSettings = new Map();
+const customGameEntries = new Map();
+const builtInGameIds = new Set(getBuiltInGames().map((game) => game.id));
+const configuredAdminEmails = new Set(
+  (process.env.GAME_ADMIN_EMAILS || "")
+    .split(",")
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean)
+);
+const demoPredictableMode = process.env.DEMO_PREDICTABLE_MODE === 'true' && process.env.NODE_ENV !== 'production';
 const accountOperationQueues = new Map();
 const configuredOrigins = (process.env.FRONTEND_ORIGIN || "")
   .split(",")
@@ -109,11 +152,43 @@ app.use(cors({
   credentials: true,
 }));
 app.use(express.json({ limit: "10kb" }));
+app.use(
+  "/prediction",
+  express.static(path.join(__dirname, "public", "prediction"))
+);
 
-app.get("/health", (req, res) => res.status(200).json({
-  status: "ok",
-  storage: accountsCollection ? "mongodb" : "memory",
-}));
+app.get("/health", async (req, res) => {
+  if (!mongoClient) {
+    const memoryMode = process.env.DEMO_STORAGE === "memory";
+    return res.status(memoryMode ? 200 : 503).json({
+      status: memoryMode ? "ok" : "unavailable",
+      storage: memoryMode ? "memory" : "mongodb",
+      persistenceAvailable: false,
+    });
+  }
+
+  try {
+    await mongoClient.db(process.env.MONGODB_DB || "aviator_crash").command({ ping: 1 });
+    return res.json({
+      status: "ok",
+      storage: "mongodb",
+      persistenceAvailable: Boolean(
+        accountsCollection
+        && sessionsCollection
+        && gameHistoryCollection
+        && betRecordsCollection
+        && predictionHistoryCollection
+      ),
+    });
+  } catch (error) {
+    console.error("MongoDB health check failed:", safeErrorMessage(error));
+    return res.status(503).json({
+      status: "degraded",
+      storage: "mongodb",
+      persistenceAvailable: false,
+    });
+  }
+});
 
 function publicAccount(account) {
   return {
@@ -121,6 +196,7 @@ function publicAccount(account) {
     username: account.username,
     email: account.email,
     balance: account.balance,
+    isAdmin: configuredAdminEmails.has(account.email.toLowerCase()),
   };
 }
 
@@ -203,6 +279,34 @@ async function requireDemoAccount(req, res, next) {
   next();
 }
 
+function requireDemoAdmin(req, res, next) {
+  if (!configuredAdminEmails.has(req.demoAccount.email.toLowerCase())) {
+    return res.status(403).json({ message: "Game catalog administration is restricted." });
+  }
+  next();
+}
+
+function getRegisteredGames() {
+  return [...getBuiltInGames(), ...customGameEntries.values()];
+}
+
+function isGameEnabled(gameId) {
+  return gameCatalogSettings.get(gameId) !== false;
+}
+
+function getGameById(gameId) {
+  return getRegisteredGames().find((game) => game.id === gameId) || null;
+}
+
+function gameCatalogResponse(includeDisabled = false) {
+  return getRegisteredGames()
+    .filter((game) => includeDisabled || isGameEnabled(game.id))
+    .map((game) => ({
+      ...toPublicGame(game, isGameEnabled(game.id)),
+      ...(includeDisabled ? { isCustom: !builtInGameIds.has(game.id) } : {}),
+    }));
+}
+
 function normalizeAmount(value) {
   const amount = Number(value);
   if (!Number.isFinite(amount) || amount <= 0 || amount > 10000) return null;
@@ -221,6 +325,7 @@ function deserializeAccount(document) {
   const { _id, ...account } = document;
   return {
     ...account,
+    transactions: Array.isArray(account.transactions) ? account.transactions : [],
     passwordSalt: Buffer.from(account.passwordSalt, "hex"),
     passwordHash: Buffer.from(account.passwordHash, "hex"),
   };
@@ -257,39 +362,112 @@ async function persistAccount(account) {
   );
 }
 
+async function reconcileUnresolvedBets() {
+  const unresolved = await loadUnresolvedBetRecords(betRecordsCollection);
+  if (!unresolved.length) return;
+
+  const roundIds = Array.from(new Set(unresolved.map((wager) => wager.roundId)));
+  const finishedRounds = await gameHistoryCollection
+    .find({ roundId: { $in: roundIds } })
+    .toArray();
+  const roundsById = new Map(finishedRounds.map((round) => [round.roundId, round]));
+
+  for (const wager of unresolved) {
+    const wagerId = wager.id || wager._id;
+    const account = wager.accountId ? await getAccountById(wager.accountId) : null;
+    if (wager.accountId && !account) {
+      throw new Error("Cannot reconcile a persisted wager without its player account.");
+    }
+    const debitId = `wager:${wagerId}:debit`;
+    const payoutId = `wager:${wagerId}:cashout`;
+    const debit = account && account.transactions.find((entry) => entry.id === debitId);
+    const payout = account && account.transactions.find((entry) => entry.id === payoutId);
+    const completedRound = roundsById.get(wager.roundId);
+
+    wager.id = wagerId;
+    if (!debit) {
+      wager.status = "cancelled";
+      wager.result = "CANCELLED";
+      wager.resolved = true;
+      wager.profit = 0;
+    } else if (payout) {
+      wager.cashouted = true;
+      wager.cashOut = Number(payout.multiplier) || wager.cashOut || 0;
+      wager.target = wager.cashOut;
+      wager.profit = roundMoney(payout.amount - wager.betAmount);
+      wager.status = completedRound ? "settled" : "interrupted";
+      wager.result = "CASHED OUT";
+      wager.resolved = true;
+    } else if (completedRound) {
+      const crashPoint = Number.isFinite(completedRound.crashPoint)
+        ? completedRound.crashPoint
+        : completedRound.multiplier;
+      wager.cashouted = false;
+      wager.target = crashPoint;
+      wager.profit = -wager.betAmount;
+      wager.status = "settled";
+      wager.result = "CRASHED";
+      wager.resolved = true;
+    } else if (account) {
+      await recordAccountTransaction(account, {
+        id: `wager:${wagerId}:refund`,
+        type: "bet_refund",
+        amount: wager.betAmount,
+        balanceChange: wager.betAmount,
+        wagerId,
+        roundId: wager.roundId,
+        side: wager.side,
+        reason: "backend_restart",
+      });
+      wager.status = "refunded";
+      wager.result = "REFUNDED";
+      wager.profit = 0;
+      wager.resolved = true;
+    } else {
+      wager.status = "interrupted";
+      wager.result = "INTERRUPTED";
+      wager.profit = 0;
+      wager.resolved = true;
+    }
+
+    await persistBetRecord(betRecordsCollection, wager);
+  }
+}
+
+async function recordAccountTransaction(account, transaction) {
+  const existing = account.transactions.find((entry) => entry.id === transaction.id);
+  if (existing) return existing;
+
+  const previousBalance = account.balance;
+  const previousTransactions = account.transactions;
+  account.balance = roundMoney(account.balance + transaction.balanceChange);
+  const savedTransaction = {
+    ...transaction,
+    balanceAfter: account.balance,
+    createdAt: transaction.createdAt || new Date().toISOString(),
+    mode: "demo",
+  };
+  account.transactions = [savedTransaction, ...account.transactions];
+
+  try {
+    await persistAccount(account);
+  } catch (error) {
+    account.balance = previousBalance;
+    account.transactions = previousTransactions;
+    throw error;
+  }
+
+  syncAccountPlayers(account);
+  return savedTransaction;
+}
+
 async function recordWalletAction(account, type, amount) {
-  await withAccountLock(account.id, async () => {
-    const previousBalance = account.balance;
-    const previousTransactions = account.transactions;
-    account.transactions = [...account.transactions];
-    account.balance = Math.round(
-      (account.balance + (type === "deposit" ? amount : -amount)) * 100
-    ) / 100;
-    account.transactions.unshift({
-      id: crypto.randomUUID(),
-      type,
-      amount,
-      balanceAfter: account.balance,
-      createdAt: new Date().toISOString(),
-      mode: "demo",
-    });
-    account.transactions.splice(20);
-
-    try {
-      await persistAccount(account);
-    } catch (error) {
-      account.balance = previousBalance;
-      account.transactions = previousTransactions;
-      throw error;
-    }
-
-    for (const [socketId, player] of playerBets.entries()) {
-      if (playerAccountIds.get(socketId) !== account.id) continue;
-      player.balance = account.balance;
-      const activeSocket = io.sockets.sockets.get(socketId);
-      if (activeSocket) activeSocket.emit("myInfo", player);
-    }
-  });
+  return withAccountLock(account.id, () => recordAccountTransaction(account, {
+    id: crypto.randomUUID(),
+    type,
+    amount,
+    balanceChange: type === "deposit" ? amount : -amount,
+  }));
 }
 
 function syncAccountPlayers(account) {
@@ -363,6 +541,138 @@ app.get("/api/auth/me", requireDemoAccount, (req, res) => {
   res.json({ user: publicAccount(req.demoAccount) });
 });
 
+app.get("/api/games", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json({ games: gameCatalogResponse() });
+});
+
+app.get("/api/games/:gameId/history", requireDemoAccount, async (req, res) => {
+  const game = getGameById(req.params.gameId);
+  if (!game) {
+    return res.status(404).json({ message: "That game is not registered." });
+  }
+
+  const records = game.id === "aviator"
+    ? betRecordsCollection
+      ? await loadPersonalBetHistory(betRecordsCollection, req.demoAccount.id)
+      : req.demoAccount.transactions
+        .filter((transaction) => transaction.type === "bet_debit")
+        .slice(0, 100)
+        .map((transaction) => ({
+          _id: transaction.wagerId || transaction.id,
+          name: req.demoAccount.username,
+          betAmount: transaction.amount,
+          cashoutAt: 0,
+          cashouted: false,
+          createdAt: transaction.createdAt,
+          roundId: transaction.roundId,
+          result: "RECORDED",
+          resolved: false,
+        }))
+    : req.demoAccount.transactions
+      .filter((transaction) => (
+        transaction.type === "arcade_bet"
+        && transaction.gameId === game.id
+      ))
+      .slice(0, 100)
+      .map((transaction) => ({
+        id: transaction.id,
+        gameId: transaction.gameId,
+        betAmount: transaction.amount,
+        balanceAfter: transaction.balanceAfter,
+        outcome: transaction.gameOutcome,
+        result: transaction.gameOutcome && transaction.gameOutcome.won ? "WON" : "LOST",
+        createdAt: transaction.createdAt,
+      }));
+
+  return res.json({ gameId: game.id, records });
+});
+
+app.get("/api/admin/games", requireDemoAccount, requireDemoAdmin, (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json({ games: gameCatalogResponse(true) });
+});
+
+app.patch("/api/admin/games/:gameId", requireDemoAccount, requireDemoAdmin, async (req, res) => {
+  const game = getGameById(req.params.gameId);
+  if (!game) {
+    return res.status(404).json({ message: "That game is not registered." });
+  }
+  const enabled = req.body && req.body.enabled;
+  if (typeof enabled !== "boolean") {
+    return res.status(400).json({ message: "Set enabled to true or false." });
+  }
+
+  const setting = {
+    gameId: game.id,
+    enabled,
+    updatedAt: new Date(),
+    updatedBy: req.demoAccount.id,
+  };
+  if (gameCatalogSettingsCollection) {
+    await gameCatalogSettingsCollection.updateOne(
+      { gameId: game.id },
+      { $set: setting },
+      { upsert: true }
+    );
+  }
+  gameCatalogSettings.set(game.id, setting.enabled);
+  return res.json({
+    game: toPublicGame(game, setting.enabled),
+  });
+});
+
+app.post("/api/admin/games", requireDemoAccount, requireDemoAdmin, async (req, res) => {
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const game = {
+    id: typeof body.id === "string" ? body.id.trim().toLowerCase() : "",
+    name: typeof body.name === "string" ? body.name.trim() : "",
+    description: typeof body.description === "string" ? body.description.trim() : "",
+    category: body.category,
+    art: body.art,
+    hot: body.hot === true,
+  };
+  if (!isValidGameMetadata(game)) {
+    return res.status(400).json({ message: "Enter a valid game ID, name, category, artwork, and description." });
+  }
+  if (getGameById(game.id)) {
+    return res.status(409).json({ message: "A game with that ID is already registered." });
+  }
+  if (body.enabled !== undefined && typeof body.enabled !== "boolean") {
+    return res.status(400).json({ message: "Set enabled to true or false." });
+  }
+
+  const registeredGame = {
+    ...game,
+    custom: true,
+    createdAt: new Date(),
+    createdBy: req.demoAccount.id,
+  };
+  if (gameCatalogEntriesCollection) {
+    try {
+      await gameCatalogEntriesCollection.insertOne(registeredGame);
+    } catch (error) {
+      if (error.code === 11000) {
+        return res.status(409).json({ message: "A game with that ID is already registered." });
+      }
+      throw error;
+    }
+  }
+  customGameEntries.set(game.id, registeredGame);
+  const enabled = body.enabled !== false;
+  if (!enabled) {
+    if (gameCatalogSettingsCollection) {
+      await gameCatalogSettingsCollection.updateOne(
+        { gameId: game.id },
+        { $set: { gameId: game.id, enabled: false, updatedAt: new Date(), updatedBy: req.demoAccount.id } },
+        { upsert: true }
+      );
+    }
+    gameCatalogSettings.set(game.id, false);
+  }
+  return res.status(201).json({ game: toPublicGame(registeredGame, enabled) });
+});
+
 app.post("/api/auth/logout", requireDemoAccount, async (req, res) => {
   demoSessions.delete(req.demoToken);
   if (sessionsCollection) {
@@ -410,13 +720,132 @@ app.post("/api/wallet/withdraw", requireDemoAccount, async (req, res) => {
   });
 });
 
+app.post("/api/arcade/play", requireDemoAccount, async (req, res) => {
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const gameId = body.gameId;
+  const game = getGameById(gameId);
+  const amount = normalizeAmount(body.amount);
+  const playId = typeof body.playId === "string" ? body.playId : "";
+  const choice = body.choice;
+
+  if (!game || !game.engine || !gameEngines[game.engine]) {
+    return res.status(400).json({ message: "Choose an available playable arcade game." });
+  }
+  if (amount === null || amount < 1 || amount > 1000) {
+    return res.status(400).json({ message: "Choose a stake between 1 and 1000 virtual credits." });
+  }
+  if (!/^[A-Za-z0-9-]{8,64}$/.test(playId)) {
+    return res.status(400).json({ message: "This game round is invalid. Please try again." });
+  }
+  const engine = gameEngines[game.engine];
+  if (engine.isValidChoice && !engine.isValidChoice(choice)) {
+    return res.status(400).json({ message: "Choose a valid option before playing." });
+  }
+
+  const playResult = await withAccountLock(req.demoAccount.id, async () => {
+    const account = req.demoAccount;
+    const betTransactionId = `arcade:${playId}:bet`;
+    const existingBet = account.transactions.find(
+      (transaction) => transaction.id === betTransactionId
+    );
+    if (existingBet) {
+      const existingPayout = account.transactions.find(
+        (transaction) => transaction.id === `arcade:${playId}:payout`
+      );
+      return {
+        balance: account.balance,
+        gameId: existingBet.gameId,
+        gameName: existingBet.gameName,
+        outcome: existingBet.gameOutcome,
+        payout: existingPayout ? existingPayout.amount : 0,
+        transactions: account.transactions.filter((transaction) => (
+          transaction.id === betTransactionId
+          || transaction.id === `arcade:${playId}:payout`
+        )),
+      };
+    }
+
+    if (amount > account.balance) {
+      return { error: "Your virtual balance is too low for that stake." };
+    }
+    if (!isGameEnabled(gameId)) {
+      return { error: "This game is currently disabled." };
+    }
+
+    const gameOutcome = engine.createOutcome(choice);
+    const payout = roundMoney(amount * gameOutcome.multiplier);
+    const createdAt = new Date().toISOString();
+    const previousBalance = account.balance;
+    const previousTransactions = account.transactions;
+    const betTransaction = {
+      id: betTransactionId,
+      type: "arcade_bet",
+      amount,
+      balanceChange: -amount,
+      gameId,
+      gameName: game.name,
+      gameOutcome,
+      createdAt,
+      mode: "demo",
+      balanceAfter: roundMoney(previousBalance - amount),
+    };
+    const savedTransactions = [betTransaction];
+    account.balance = betTransaction.balanceAfter;
+
+    if (payout > 0) {
+      const payoutTransaction = {
+        id: `arcade:${playId}:payout`,
+        type: "arcade_payout",
+        amount: payout,
+        balanceChange: payout,
+        gameId,
+        gameName: game.name,
+        gameOutcome,
+        createdAt,
+        mode: "demo",
+        balanceAfter: roundMoney(account.balance + payout),
+      };
+      account.balance = payoutTransaction.balanceAfter;
+      savedTransactions.unshift(payoutTransaction);
+    }
+    account.transactions = [...savedTransactions, ...previousTransactions];
+
+    try {
+      await persistAccount(account);
+    } catch (error) {
+      account.balance = previousBalance;
+      account.transactions = previousTransactions;
+      throw error;
+    }
+
+    syncAccountPlayers(account);
+    return {
+      balance: account.balance,
+      gameId,
+      gameName: game.name,
+      outcome: gameOutcome,
+      payout,
+      transactions: savedTransactions,
+    };
+  });
+
+  if (playResult.error) {
+    return res.status(400).json({ message: playResult.error });
+  }
+  return res.json({ ...playResult, mode: "demo" });
+});
+
 const history = [];
+const completedRounds = [];
+const predictionRecords = [];
 const playerBets = new Map();
 const playerAccountIds = new Map();
+const onlinePlayerCounts = new Map();
 const chat = [];
 const demoAccounts = new Map();
 const demoSessions = new Map();
 const roundWagers = new Map();
+const simulatedWagers = new Map();
 const personalBetHistories = new Map();
 const wagerHistoryOwners = new Map();
 const pendingBetSlots = new Set();
@@ -429,12 +858,17 @@ const CRASHED_DURATION_MS = 3000;
 const NEXT_ROUND_DURATION_MS = 3000;
 const GAME_TICK_MS = 100;
 const MULTIPLIER_RATE = 0.22;
+const SIMULATED_BET_AMOUNTS = [20, 50, 100, 200, 500];
+const MAX_SIMULATED_BETS_PER_ROUND = 18;
 let lastRoundParticipants = [];
+let lastSimulatedRoundParticipants = [];
 let roundId = 1000;
 let phase = "WAITING";
 let phaseStartedAt = Date.now();
 let crashAt = 1.25;
 let roundStartAt = Date.now();
+let nextSimulatedBetAt = 0;
+let simulatedBetSequence = 0;
 
 function makeUser(socketId, account, token) {
   return {
@@ -471,7 +905,10 @@ io.use(async (socket, next) => {
 
 function randomCrash() {
   const roll = Math.random();
-  return Number(Math.max(1.25, Math.min(25, 1 / (1 - roll * 0.82))).toFixed(2));
+  const flightDurationSeconds = roll < 0.08
+    ? 1.5 + (roll / 0.08) * 2.5
+    : 7 + ((roll - 0.08) / 0.92) * 17;
+  return Number((1 + flightDurationSeconds * MULTIPLIER_RATE).toFixed(2));
 }
 
 function getCrashPoint() {
@@ -501,47 +938,83 @@ function currentWagerRows() {
   return Array.from(roundWagers.values(), (wager) => ({ ...wager }));
 }
 
+function currentSimulatedWagerRows() {
+  return Array.from(simulatedWagers.values(), (wager) => ({ ...wager }));
+}
+
+function emitSimulatedWagers() {
+  io.emit("simulatedBettedUserInfo", currentSimulatedWagerRows());
+}
+
+function emitOnlinePlayerCount() {
+  io.emit("onlinePlayerCount", onlinePlayerCounts.size);
+}
+
+function registerOnlinePlayer(socket) {
+  const identity = socket.data.account
+    ? `account:${socket.data.account.id}`
+    : `guest:${socket.id}`;
+  socket.data.onlinePlayerIdentity = identity;
+  onlinePlayerCounts.set(identity, (onlinePlayerCounts.get(identity) || 0) + 1);
+  emitOnlinePlayerCount();
+}
+
+function unregisterOnlinePlayer(socket) {
+  const identity = socket.data.onlinePlayerIdentity;
+  if (!identity) return;
+  const connections = onlinePlayerCounts.get(identity) || 0;
+  if (connections <= 1) onlinePlayerCounts.delete(identity);
+  else onlinePlayerCounts.set(identity, connections - 1);
+  socket.data.onlinePlayerIdentity = "";
+  emitOnlinePlayerCount();
+}
+
 function personalHistoryKey(socket) {
   return socket.data.account
     ? `account:${socket.data.account.id}`
     : `socket:${socket.id}`;
 }
 
-function savePersonalBetHistory(wager) {
+async function savePersonalBetHistory(wager) {
   const historyKey = wagerHistoryOwners.get(wager.id);
-  if (!historyKey) return;
-
-  const record = {
-    _id: wager.id,
-    name: wager.name,
-    betAmount: wager.betAmount,
-    cashoutAt: wager.cashOut,
-    cashouted: wager.cashouted,
-    createdAt: wager.createdAt,
-    flyAway: wager.target,
-    flyDetailID: wager.roundId,
-    roundId: wager.roundId,
-    profit: wager.profit,
-    result: !wager.resolved ? "PENDING" : wager.cashouted ? "CASHED OUT" : "CRASHED",
-    resolved: wager.resolved,
-  };
-  const records = personalBetHistories.get(historyKey) || [];
-  const existingIndex = records.findIndex((entry) => entry._id === record._id);
-  const nextRecords = records.slice();
-  if (existingIndex >= 0) nextRecords[existingIndex] = record;
-  else nextRecords.unshift(record);
-  personalBetHistories.set(historyKey, nextRecords.slice(0, 100));
+  const record = toPersonalBetRecord(wager);
+  if (historyKey) {
+    const records = personalBetHistories.get(historyKey) || [];
+    const existingIndex = records.findIndex((entry) => entry._id === record._id);
+    const nextRecords = records.slice();
+    if (existingIndex >= 0) nextRecords[existingIndex] = record;
+    else nextRecords.unshift(record);
+    personalBetHistories.set(historyKey, nextRecords.slice(0, 100));
+  }
+  if (betRecordsCollection) {
+    try {
+      await persistBetRecord(betRecordsCollection, wager);
+      betRecordsPersistenceHealthy = true;
+    } catch (error) {
+      betRecordsPersistenceHealthy = false;
+      throw error;
+    }
+  }
 }
 
-function emitPersonalBetHistory(socket) {
-  socket.emit("myBets", personalBetHistories.get(personalHistoryKey(socket)) || []);
+async function emitPersonalBetHistory(socket) {
+  try {
+    const records = betRecordsCollection && socket.data.account
+      ? await loadPersonalBetHistory(betRecordsCollection, socket.data.account.id)
+      : personalBetHistories.get(personalHistoryKey(socket)) || [];
+    socket.emit("myBets", records);
+  } catch (error) {
+    betRecordsPersistenceHealthy = false;
+    console.error("Could not load personal bet history:", safeErrorMessage(error));
+    socket.emit("error", { message: "Could not load your betting history. Please retry." });
+  }
 }
 
-function emitPersonalBetHistoryForWager(wager) {
+async function emitPersonalBetHistoryForWager(wager) {
   const historyKey = wagerHistoryOwners.get(wager.id);
   if (!historyKey) return;
   for (const socket of io.sockets.sockets.values()) {
-    if (personalHistoryKey(socket) === historyKey) emitPersonalBetHistory(socket);
+    if (personalHistoryKey(socket) === historyKey) await emitPersonalBetHistory(socket);
   }
 }
 
@@ -575,11 +1048,153 @@ function emitGameState() {
   });
 }
 
+function predictionForApi(record) {
+  if (!record) return null;
+  const toIso = (value) => {
+    if (!value) return null;
+    const date = value instanceof Date ? value : new Date(value);
+    return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+  };
+  return {
+    roundId: record.roundId,
+    predictedMultiplier: record.predictedMultiplier,
+    lowMultiplier: record.lowMultiplier,
+    highMultiplier: record.highMultiplier,
+    sampleSize: record.sampleSize,
+    confidence: record.confidence,
+    predictedAt: toIso(record.predictedAt),
+    actualMultiplier: record.actualMultiplier,
+    absoluteError: record.absoluteError,
+    accuracyPercent: record.accuracyPercent,
+    outcome: record.outcome,
+    completedAt: toIso(record.completedAt),
+  };
+}
+
+function cachePrediction(record) {
+  const index = predictionRecords.findIndex((entry) => entry.roundId === record.roundId);
+  if (index >= 0) predictionRecords[index] = record;
+  else predictionRecords.unshift(record);
+  predictionRecords.splice(100);
+  return index >= 0;
+}
+
+function prepareRoundPrediction(targetRoundId) {
+  const cached = predictionRecords.find((record) => record.roundId === targetRoundId);
+  const proposed = cached || createPrediction(history, targetRoundId);
+  if (!proposed) {
+    currentPrediction = null;
+    return null;
+  }
+
+  currentPrediction = proposed;
+  if (!cached) {
+    cachePrediction(proposed);
+    predictionStats.total += 1;
+  }
+  if (!predictionHistoryCollection || cached) return currentPrediction;
+
+  persistPrediction(predictionHistoryCollection, proposed)
+    .then((savedPrediction) => {
+      predictionHistoryPersistenceHealthy = true;
+      if (!savedPrediction) return;
+      cachePrediction(savedPrediction);
+      if (
+        currentPrediction
+        && currentPrediction.roundId === targetRoundId
+        && currentPrediction.outcome === "pending"
+      ) {
+        currentPrediction = savedPrediction;
+      }
+    })
+    .catch((error) => {
+      predictionHistoryPersistenceHealthy = false;
+      console.error(
+        "Could not persist next-round prediction:",
+        safeErrorMessage(error)
+      );
+    });
+  return currentPrediction;
+}
+
+async function completeCurrentPrediction(actualMultiplier, completedAt) {
+  if (!currentPrediction || currentPrediction.roundId !== roundId) return;
+  const previous = currentPrediction;
+  let completed = completePrediction(previous, actualMultiplier, completedAt);
+  if (!completed || previous.outcome !== "pending") return;
+
+  if (predictionHistoryCollection) {
+    try {
+      await persistPrediction(predictionHistoryCollection, previous);
+      completed = await persistPredictionResult(
+        predictionHistoryCollection,
+        roundId,
+        actualMultiplier,
+        completedAt
+      ) || completed;
+      predictionHistoryPersistenceHealthy = true;
+    } catch (error) {
+      predictionHistoryPersistenceHealthy = false;
+      console.error(
+        "Could not persist completed prediction result:",
+        safeErrorMessage(error)
+      );
+    }
+  }
+
+  currentPrediction = completed;
+  cachePrediction(completed);
+  const evaluated = predictionStats.evaluated;
+  predictionStats = {
+    ...predictionStats,
+    evaluated: evaluated + 1,
+    correct: predictionStats.correct + (completed.outcome === "correct" ? 1 : 0),
+    incorrect: predictionStats.incorrect + (completed.outcome === "incorrect" ? 1 : 0),
+    averageAccuracyPercent: (
+      ((predictionStats.averageAccuracyPercent || 0) * evaluated)
+      + completed.accuracyPercent
+    ) / (evaluated + 1),
+  };
+  if (predictionStats.averageAccuracyPercent !== null) {
+    predictionStats.averageAccuracyPercent = Math.round(
+      predictionStats.averageAccuracyPercent * 100
+    ) / 100;
+  }
+}
+
 function startCountdown() {
+  const nextRoundId = roundId + 1;
+  if (!currentPrediction || currentPrediction.roundId !== nextRoundId) {
+    prepareRoundPrediction(nextRoundId);
+  }
+  if (demoPredictableMode && currentPrediction) {
+    const crashPoint = getCrashPoint();
+    demoPrecomputedCrashAt = crashPoint;
+    currentPrediction.predictedMultiplier = crashPoint;
+    currentPrediction.outcome = "pending";
+    currentPrediction.actualMultiplier = null;
+    currentPrediction.absoluteError = null;
+    currentPrediction.accuracyPercent = null;
+    currentPrediction.completedAt = null;
+    currentPrediction.predictedAt = new Date();
+    if (predictionHistoryCollection) {
+      predictionHistoryCollection.updateOne(
+        { roundId: currentPrediction.roundId },
+        { $set: currentPrediction },
+        { upsert: true }
+      ).catch((error) => {
+        predictionHistoryPersistenceHealthy = false;
+        console.error("Could not persist demo crash point:", safeErrorMessage(error));
+      });
+    }
+  }
   phase = "COUNTDOWN";
   phaseStartedAt = Date.now();
-  roundId += 1;
+  roundId = nextRoundId;
   roundWagers.clear();
+  simulatedWagers.clear();
+  simulatedBetSequence = 0;
+  nextSimulatedBetAt = phaseStartedAt + 250;
   wagerHistoryOwners.clear();
   pendingBetSlots.clear();
   pendingCashOutSlots.clear();
@@ -592,6 +1207,7 @@ function startCountdown() {
   }
   io.emit("history", history);
   emitBettedUsers();
+  emitSimulatedWagers();
   emitGameState();
 }
 
@@ -606,26 +1222,142 @@ function startPlaying() {
   if (phase !== "COUNTDOWN") return;
   phase = "FLYING";
   roundStartAt = Date.now();
-  crashAt = getCrashPoint();
+  crashAt = demoPredictableMode && demoPrecomputedCrashAt !== null
+    ? demoPrecomputedCrashAt
+    : getCrashPoint();
+  nextSimulatedBetAt = roundStartAt + 500;
   emitGameState();
 }
 
-function finishRound() {
+function simulatedRandom(index, salt = 0) {
+  const seed = Math.imul(roundId, 31) + index * 7919 + salt;
+  return ((Math.imul(seed, 1664525) + 1013904223) >>> 0) / 0x100000000;
+}
+
+function addSimulatedWager(now) {
+  const index = simulatedBetSequence;
+  simulatedBetSequence += 1;
+  const amountIndex = Math.floor(
+    simulatedRandom(index, 1) * SIMULATED_BET_AMOUNTS.length
+  );
+  const betAmount = SIMULATED_BET_AMOUNTS[amountIndex];
+  const multiplierAtBet = phase === "FLYING" ? currentMultiplier(now) : 1;
+  const target = index === 0
+    ? 1.1
+    : index === 1
+      ? 1.2
+      : Math.min(
+        25,
+        roundMoney(multiplierAtBet + 0.3 + simulatedRandom(index, 2) * 1.5)
+      );
+  const playerNumber = index + 1;
+  simulatedWagers.set(`sim-${roundId}-${playerNumber}`, {
+    id: `sim-${roundId}-${playerNumber}`,
+    playerId: `sim-player-${playerNumber}`,
+    name: `Sim Pilot ${String(playerNumber).padStart(2, "0")}`,
+    betAmount,
+    cashOut: 0,
+    cashouted: false,
+    target,
+    img: "",
+    profit: 0,
+    side: "f",
+    resolved: false,
+    roundId,
+    createdAt: new Date(now).toISOString(),
+    isSimulated: true,
+  });
+}
+
+function advanceSimulatedActivity(now) {
+  let changed = false;
+  if (phase === "FLYING") {
+    const multiplier = currentMultiplier(now);
+    for (const wager of simulatedWagers.values()) {
+      if (wager.cashouted || wager.resolved || multiplier >= crashAt) continue;
+      if (multiplier < wager.target) continue;
+      wager.cashouted = true;
+      wager.cashOut = wager.target;
+      wager.profit = roundMoney(wager.betAmount * (wager.target - 1));
+      changed = true;
+    }
+  }
+
+  if (
+    (phase === "COUNTDOWN" || phase === "FLYING")
+    && simulatedBetSequence < MAX_SIMULATED_BETS_PER_ROUND
+    && now >= nextSimulatedBetAt
+  ) {
+    addSimulatedWager(now);
+    nextSimulatedBetAt = now + (phase === "COUNTDOWN" ? 850 : 500);
+    changed = true;
+  }
+
+  if (changed) emitSimulatedWagers();
+}
+
+async function finishRound() {
   if (phase !== "FLYING") return;
   phase = "CRASHED";
+  const completedRound = {
+    roundId,
+    multiplier: crashAt,
+    crashPoint: crashAt,
+    completedAt: new Date().toISOString(),
+  };
+  if (gameHistoryCollection) {
+    try {
+      await persistCompletedRound(
+        gameHistoryCollection,
+        completedRound.roundId,
+        completedRound.multiplier,
+        completedRound.completedAt
+      );
+      gameHistoryPersistenceHealthy = true;
+    } catch (error) {
+      gameHistoryPersistenceHealthy = false;
+      console.error(
+        "Could not persist completed game round history:",
+        safeErrorMessage(error)
+      );
+    }
+  }
+  await completeCurrentPrediction(
+    completedRound.multiplier,
+    completedRound.completedAt
+  );
   history.unshift(crashAt);
   history.splice(20);
+  completedRounds.unshift(completedRound);
+  completedRounds.splice(20);
+  prepareRoundPrediction(roundId + 1);
   for (const wager of roundWagers.values()) {
     if (!wager.cashouted) {
       wager.profit = -wager.betAmount;
       wager.target = crashAt;
     }
     wager.resolved = true;
-    savePersonalBetHistory(wager);
+    wager.status = "settled";
+    wager.result = wager.cashouted ? "CASHED OUT" : "CRASHED";
+    try {
+      await savePersonalBetHistory(wager);
+    } catch (error) {
+      betRecordsPersistenceHealthy = false;
+      console.error("Could not save completed bet history:", safeErrorMessage(error));
+    }
+  }
+  for (const wager of simulatedWagers.values()) {
+    if (!wager.cashouted) {
+      wager.profit = -wager.betAmount;
+      wager.target = crashAt;
+    }
+    wager.resolved = true;
   }
   lastRoundParticipants = currentWagerRows();
+  lastSimulatedRoundParticipants = currentSimulatedWagerRows();
   io.emit("history", history);
   io.emit("previousHand", lastRoundParticipants);
+  io.emit("previousSimulatedHand", lastSimulatedRoundParticipants);
 
   for (const [socketId, player] of playerBets.entries()) {
     const socket = io.sockets.sockets.get(socketId);
@@ -637,11 +1369,13 @@ function finishRound() {
       player.s.betted = false;
     }
     socket.emit("finishGame", player);
-    emitPersonalBetHistory(socket);
+    await emitPersonalBetHistory(socket);
   }
 
   emitBettedUsers();
+  emitSimulatedWagers();
   emitGameState();
+  demoPrecomputedCrashAt = null;
   setTimeout(() => {
     phase = "NEXT ROUND";
     phaseStartedAt = Date.now();
@@ -651,9 +1385,11 @@ function finishRound() {
 }
 
 setInterval(() => {
+  const now = Date.now();
+  advanceSimulatedActivity(now);
   if (
     phase === "COUNTDOWN"
-    && Date.now() - phaseStartedAt >= BET_DURATION_MS
+    && now - phaseStartedAt >= BET_DURATION_MS
     && pendingBetSlots.size === 0
   ) {
     startPlaying();
@@ -661,7 +1397,9 @@ setInterval(() => {
     const multiplier = currentMultiplier();
     emitGameState();
     if (multiplier >= crashAt) {
-      finishRound();
+      void finishRound().catch((error) => {
+        console.error("Could not finish game round:", safeErrorMessage(error));
+      });
       return;
     }
     for (const [socketId, player] of playerBets.entries()) {
@@ -702,7 +1440,9 @@ async function settleCashOut(socket, player, side) {
     if (phase !== "FLYING" || !player[side].betted || player[side].cashouted) return false;
     const multiplier = currentMultiplier();
     if (multiplier >= crashAt) {
-      finishRound();
+      void finishRound().catch((error) => {
+        console.error("Could not finish game round:", safeErrorMessage(error));
+      });
       return false;
     }
 
@@ -721,24 +1461,33 @@ async function settleCashOut(socket, player, side) {
     wager.profit = roundMoney(payout - bet.betAmount);
 
     try {
+      wager.status = "cashout_pending";
+      if (betRecordsCollection) await persistBetRecord(betRecordsCollection, wager);
       if (socket.data.account) {
-        socket.data.account.balance = roundMoney(previousBalance + payout);
-        try {
-          await persistAccount(socket.data.account);
-        } catch (error) {
-          socket.data.account.balance = previousBalance;
-          throw error;
-        }
+        await recordAccountTransaction(socket.data.account, {
+          id: `wager:${wager.id}:cashout`,
+          type: "cashout_payout",
+          amount: payout,
+          balanceChange: payout,
+          wagerId: wager.id,
+          roundId: wager.roundId,
+          multiplier: payoutMultiplier,
+        });
         player.balance = socket.data.account.balance;
-        syncAccountPlayers(socket.data.account);
       } else {
         player.balance = roundMoney(previousBalance + payout);
         socket.emit("myInfo", player);
       }
 
       socket.emit("myBetState", player);
-      savePersonalBetHistory(wager);
-      emitPersonalBetHistoryForWager(wager);
+      wager.status = "active";
+      try {
+        await savePersonalBetHistory(wager);
+      } catch (error) {
+        betRecordsPersistenceHealthy = false;
+        console.error("Could not save successful cash-out history:", safeErrorMessage(error));
+      }
+      await emitPersonalBetHistoryForWager(wager);
       socket.emit("success", "Cash out successful");
       emitBettedUsers();
       return true;
@@ -775,6 +1524,27 @@ app.get("/api/game/seed/:id", (req, res) => res.json({
   flyDetailID: Number(req.params.id),
 }));
 app.get("/api/get-day-history", (req, res) => res.json({ status: true, data: history }));
+app.get("/api/prediction/history", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json({
+    phase,
+    roundId,
+    serverTime: Date.now(),
+    phaseStartedAt,
+    roundStartedAt: roundStartAt,
+    history: history.slice(0, 20),
+    completedRounds: completedRounds.slice(0, 20),
+    historyPersistent: Boolean(gameHistoryCollection && gameHistoryPersistenceHealthy),
+    betRecordsPersistent: Boolean(betRecordsCollection && betRecordsPersistenceHealthy),
+    prediction: predictionForApi(currentPrediction),
+    predictionRecords: predictionRecords.slice(0, 100).map(predictionForApi),
+    predictionStats,
+    predictionHistoryPersistent: Boolean(
+      predictionHistoryCollection && predictionHistoryPersistenceHealthy
+    ),
+    demoMode: demoPredictableMode,
+  });
+});
 app.get("/api/get-week-history", (req, res) => res.json({ status: true, data: history }));
 app.get("/api/get-month-history", (req, res) => res.json({ status: true, data: history }));
 app.post("/api/get-all-chat", (req, res) => res.json({ status: true, data: chat }));
@@ -782,23 +1552,27 @@ app.post("/api/get-all-chat", (req, res) => res.json({ status: true, data: chat 
 io.on("connection", (socket) => {
   const player = makeUser(socket.id, socket.data.account, socket.data.sessionToken);
   playerBets.set(socket.id, player);
+  registerOnlinePlayer(socket);
   if (socket.data.account) {
     playerAccountIds.set(socket.id, socket.data.account.id);
   }
 
-  socket.on("enterRoom", () => {
+  socket.on("enterRoom", async () => {
     socket.emit("myInfo", player);
     socket.emit("myBetState", player);
     socket.emit("history", history);
     socket.emit("bettedUserInfo", currentWagerRows());
+    socket.emit("simulatedBettedUserInfo", currentSimulatedWagerRows());
     socket.emit("previousHand", lastRoundParticipants);
-    emitPersonalBetHistory(socket);
+    socket.emit("previousSimulatedHand", lastSimulatedRoundParticipants);
+    socket.emit("onlinePlayerCount", onlinePlayerCounts.size);
+    await emitPersonalBetHistory(socket);
     socket.emit("getBetLimits", { max: 1000, min: 1 });
     emitGameState();
   });
 
-  socket.on("getMyBets", () => {
-    emitPersonalBetHistory(socket);
+  socket.on("getMyBets", async () => {
+    await emitPersonalBetHistory(socket);
   });
 
   socket.on("playBet", async (bet) => {
@@ -835,7 +1609,13 @@ io.on("connection", (socket) => {
     }
     pendingBetSlots.add(slot);
     let previousBalance = player.balance;
+    let wager = null;
+    let wagerPersisted = false;
     const placeBet = async () => {
+      if (!isGameEnabled("aviator")) {
+        emitBetError(socket, player, side, "Aviator is currently disabled");
+        return;
+      }
       if (phase !== "COUNTDOWN") {
         emitBetError(socket, player, side, "Betting is closed for this round");
         return;
@@ -853,23 +1633,10 @@ io.on("connection", (socket) => {
       player[side].target = target;
       player[side].auto = Boolean(bet.auto);
       player[side].autocashout = Boolean(bet.autocashout);
-      if (socket.data.account) {
-        socket.data.account.balance = roundMoney(balance - amount);
-        try {
-          await persistAccount(socket.data.account);
-        } catch (error) {
-          socket.data.account.balance = previousBalance;
-          throw error;
-        }
-        player.balance = socket.data.account.balance;
-        syncAccountPlayers(socket.data.account);
-      } else {
-        player.balance = roundMoney(balance - amount);
-        socket.emit("myInfo", player);
-      }
-      const wager = {
+      wager = {
         id: `${roundId}:${slot}`,
         playerId: socket.data.account ? socket.data.account.id : socket.id,
+        accountId: socket.data.account ? socket.data.account.id : null,
         name: player.userName || "Guest Player",
         betAmount: amount,
         cashOut: 0,
@@ -879,13 +1646,36 @@ io.on("connection", (socket) => {
         profit: 0,
         side,
         resolved: false,
+        result: "PENDING",
+        status: "pending",
         roundId,
         createdAt: new Date().toISOString(),
       };
-      roundWagers.set(slot, wager);
+      if (betRecordsCollection) {
+        await persistBetRecord(betRecordsCollection, wager);
+        wagerPersisted = true;
+      }
+
+      if (socket.data.account) {
+        await recordAccountTransaction(socket.data.account, {
+          id: `wager:${wager.id}:debit`,
+          type: "bet_debit",
+          amount,
+          balanceChange: -amount,
+          wagerId: wager.id,
+          roundId,
+          side,
+        });
+        player.balance = socket.data.account.balance;
+      } else {
+        player.balance = roundMoney(balance - amount);
+        socket.emit("myInfo", player);
+      }
+      wager.status = "active";
       wagerHistoryOwners.set(wager.id, personalHistoryKey(socket));
-      savePersonalBetHistory(wager);
-      emitPersonalBetHistoryForWager(wager);
+      await savePersonalBetHistory(wager);
+      roundWagers.set(slot, wager);
+      await emitPersonalBetHistoryForWager(wager);
       socket.emit("myBetState", player);
       socket.emit("success", "Bet placed");
       emitBettedUsers();
@@ -898,9 +1688,56 @@ io.on("connection", (socket) => {
         await placeBet();
       }
     } catch (error) {
+      if (socket.data.account && wager) {
+        const debitId = `wager:${wager.id}:debit`;
+        const debitRecorded = socket.data.account.transactions.some(
+          (entry) => entry.id === debitId
+        );
+        let refundRecorded = socket.data.account.transactions.some(
+          (entry) => entry.id === `wager:${wager.id}:refund`
+        );
+        if (debitRecorded && !refundRecorded) {
+          try {
+            await withAccountLock(socket.data.account.id, () => recordAccountTransaction(
+              socket.data.account,
+              {
+                id: `wager:${wager.id}:refund`,
+                type: "bet_refund",
+                amount,
+                balanceChange: amount,
+                wagerId: wager.id,
+                roundId,
+                side,
+              }
+            ));
+            refundRecorded = true;
+          } catch (refundError) {
+            console.error("Could not refund a failed bet:", safeErrorMessage(refundError));
+          }
+        }
+      }
+      if (wager && wagerPersisted) {
+        const needsStartupReconciliation = socket.data.account
+          && socket.data.account.transactions.some(
+            (entry) => entry.id === `wager:${wager.id}:debit`
+          )
+          && !socket.data.account.transactions.some(
+            (entry) => entry.id === `wager:${wager.id}:refund`
+          );
+        wager.status = needsStartupReconciliation ? "pending" : "cancelled";
+        wager.result = needsStartupReconciliation ? "PENDING" : "CANCELLED";
+        wager.resolved = !needsStartupReconciliation;
+        try {
+          await persistBetRecord(betRecordsCollection, wager);
+        } catch (recordError) {
+          betRecordsPersistenceHealthy = false;
+          console.error("Could not cancel an incomplete bet record:", safeErrorMessage(recordError));
+        }
+      }
       player[side].betted = false;
-      player.balance = previousBalance;
-      if (socket.data.account) socket.data.account.balance = previousBalance;
+      player.balance = socket.data.account
+        ? socket.data.account.balance
+        : previousBalance;
       console.error("Could not save bet balance:", safeErrorMessage(error));
       emitBetError(socket, player, side, "Could not save your bet. Please try again.");
     } finally {
@@ -936,10 +1773,9 @@ io.on("connection", (socket) => {
     playerBets.delete(socket.id);
     playerAccountIds.delete(socket.id);
     if (!socket.data.account) personalBetHistories.delete(`socket:${socket.id}`);
+    unregisterOnlinePlayer(socket);
   });
 });
-
-startWaiting();
 
 const port = Number(process.env.PORT || 5000);
 
@@ -948,7 +1784,9 @@ async function initializeStorage() {
     if (process.env.NODE_ENV === "production") {
       throw new Error("DEMO_STORAGE=memory is disabled in production.");
     }
-    console.warn("DEMO_STORAGE=memory; using in-memory demo account storage.");
+    console.warn(
+      "DEMO_STORAGE=memory; game accounts and completed-round history are not persistent."
+    );
     return;
   }
 
@@ -966,18 +1804,70 @@ async function initializeStorage() {
   const database = mongoClient.db(process.env.MONGODB_DB || "aviator_crash");
   accountsCollection = database.collection("demo_accounts");
   sessionsCollection = database.collection("demo_sessions");
+  gameCatalogSettingsCollection = database.collection("game_catalog_settings");
+  gameCatalogEntriesCollection = database.collection("game_catalog_entries");
+  gameHistoryCollection = database.collection("game_round_history");
+  betRecordsCollection = database.collection("demo_bets");
+  predictionHistoryCollection = database.collection("prediction_history");
 
   await Promise.all([
+    accountsCollection.createIndex({ id: 1 }, { unique: true }),
     accountsCollection.createIndex({ email: 1 }, { unique: true }),
     sessionsCollection.createIndex({ tokenHash: 1 }, { unique: true }),
     sessionsCollection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    gameCatalogSettingsCollection.createIndex({ gameId: 1 }, { unique: true }),
+    gameCatalogEntriesCollection.createIndex({ id: 1 }, { unique: true }),
+    gameHistoryCollection.createIndex({ roundId: 1 }, { unique: true }),
+    betRecordsCollection.createIndex({ playerId: 1, createdAt: -1 }),
+    betRecordsCollection.createIndex({ roundId: -1, resolved: 1 }),
+    predictionHistoryCollection.createIndex({ roundId: 1 }, { unique: true }),
   ]);
 
-  const accounts = await accountsCollection.find({}).toArray();
+  const [
+    accounts,
+    restoredHistory,
+    restoredPredictions,
+    latestBetRows,
+    savedGameSettings,
+    savedCustomGames,
+  ] = await Promise.all([
+    accountsCollection.find({}).toArray(),
+    loadGameHistory(gameHistoryCollection),
+    loadPredictionHistory(predictionHistoryCollection),
+    betRecordsCollection.find({}).sort({ roundId: -1 }).limit(1).toArray(),
+    gameCatalogSettingsCollection.find({}).toArray(),
+    gameCatalogEntriesCollection.find({}).toArray(),
+  ]);
   for (const document of accounts) {
     const account = deserializeAccount(document);
     demoAccounts.set(account.email, account);
   }
+  for (const setting of savedGameSettings) {
+    if (typeof setting.gameId === "string" && typeof setting.enabled === "boolean") {
+      gameCatalogSettings.set(setting.gameId, setting.enabled);
+    }
+  }
+  for (const game of savedCustomGames) {
+    if (isValidGameMetadata(game)) customGameEntries.set(game.id, game);
+  }
+
+  await reconcileUnresolvedBets();
+
+  history.push(...restoredHistory.history);
+  completedRounds.push(...restoredHistory.completedRounds);
+  predictionRecords.push(...restoredPredictions.records);
+  predictionStats = restoredPredictions.stats;
+  roundId = Math.max(
+    restoredHistory.latestRoundId,
+    latestBetRows.length ? Number(latestBetRows[0].roundId) || 1000 : 1000
+  );
+  gameHistoryPersistenceHealthy = true;
+  betRecordsPersistenceHealthy = true;
+  predictionHistoryPersistenceHealthy = true;
+  prepareRoundPrediction(roundId + 1);
+  console.info(
+    `Restored ${history.length} completed game rounds and bet records from MongoDB.`
+  );
 }
 
 app.use((error, req, res, next) => {
@@ -993,6 +1883,7 @@ app.use((error, req, res, next) => {
 
 initializeStorage()
   .then(() => {
+    startWaiting();
     server.listen(port, "0.0.0.0", () => {
       console.log(`Demo game backend listening on http://localhost:${port}`);
     });

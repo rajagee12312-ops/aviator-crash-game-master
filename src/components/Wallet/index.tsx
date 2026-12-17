@@ -3,6 +3,7 @@ import {
   FiArrowDownLeft,
   FiArrowLeft,
   FiArrowUpRight,
+  FiChevronRight,
   FiCreditCard,
   FiPlus,
   FiShield,
@@ -19,6 +20,7 @@ interface WalletPageProps {
   token: string | null;
   guestBalance: number;
   onBack: () => void;
+  onHistory: () => void;
   onLogin: () => void;
   onBalanceChange: (balance: number) => void;
 }
@@ -34,6 +36,7 @@ export default function WalletPage({
   token,
   guestBalance,
   onBack,
+  onHistory,
   onLogin,
   onBalanceChange,
 }: WalletPageProps) {
@@ -128,6 +131,23 @@ export default function WalletPage({
   };
 
   const balance = user ? user.balance : guestBalance;
+  const transactionLabel = (transaction: DemoWalletTransaction) => {
+    switch (transaction.type) {
+      case "deposit": return "Credit addition";
+      case "withdraw": return "Credit removal";
+      case "bet_debit": return "Bet placed";
+      case "cashout_payout": return "Cashout payout";
+      case "bet_refund": return "Bet refund";
+      case "arcade_bet": return `${transaction.gameName || "Arcade"} stake`;
+      case "arcade_payout": return `${transaction.gameName || "Arcade"} payout`;
+      default: return "Wallet activity";
+    }
+  };
+  const isTransactionCredit = (transaction: DemoWalletTransaction) => (
+    typeof transaction.balanceChange === "number"
+      ? transaction.balanceChange >= 0
+      : transaction.type === "deposit"
+  );
 
   return (
     <main className="wallet-page">
@@ -182,7 +202,12 @@ export default function WalletPage({
         <section className="wallet-history">
           <div className="wallet-section-heading">
             <div><p className="wallet-eyebrow">RECENT ACTIVITY</p><h2>Transactions</h2></div>
-            <span>{transactions.length} entries</span>
+            <div className="wallet-history-actions">
+              <span>{transactions.length} entries</span>
+              <button className="wallet-history-link" onClick={onHistory} type="button">
+                Full history <FiChevronRight aria-hidden="true" />
+              </button>
+            </div>
           </div>
           {loading ? (
             <p className="wallet-empty">Loading wallet activity...</p>
@@ -190,17 +215,17 @@ export default function WalletPage({
             <ul>
               {transactions.map((transaction) => (
                 <li key={transaction.id}>
-                  <span className={`transaction-type ${transaction.type}`}>
-                    {transaction.type === "deposit"
+                  <span className={`transaction-type ${isTransactionCredit(transaction) ? "credit" : "debit"}`}>
+                    {isTransactionCredit(transaction)
                       ? <FiArrowDownLeft aria-hidden="true" />
                       : <FiArrowUpRight aria-hidden="true" />}
                   </span>
                   <span className="transaction-copy">
-                    <strong>{transaction.type === "deposit" ? "Credit addition" : "Credit removal"}</strong>
+                    <strong>{transactionLabel(transaction)}</strong>
                     <small>{new Date(transaction.createdAt).toLocaleString()}</small>
                   </span>
                   <span className="transaction-amount">
-                    {transaction.type === "deposit" ? "+" : "−"}{formatPKR(transaction.amount)}
+                    {isTransactionCredit(transaction) ? "+" : "−"}{formatPKR(transaction.amount)}
                     <small>Balance {formatPKR(transaction.balanceAfter)}</small>
                   </span>
                 </li>

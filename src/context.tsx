@@ -100,6 +100,9 @@ export const Provider = ({ children }: any) => {
   });
 
   const [bettedUsers, setBettedUsers] = React.useState<BettedUserType[]>([]);
+  const [simulatedBets, setSimulatedBets] = React.useState<BettedUserType[]>([]);
+  const [previousSimulatedBets, setPreviousSimulatedBets] = React.useState<BettedUserType[]>([]);
+  const [onlinePlayerCount, setOnlinePlayerCount] = React.useState(0);
   const update = (attrs: Partial<ContextDataType>) => {
     setState((previous) => ({ ...previous, ...attrs }));
   };
@@ -177,15 +180,29 @@ export const Provider = ({ children }: any) => {
     socket.on("disconnect", () => {
       console.log("❌ Disconnected from backend server");
       setErrorBackend(true);
+      setOnlinePlayerCount(0);
     });
 
     socket.on("connect_error", (error) => {
       console.error("🔴 Connection error:", error);
       setErrorBackend(true);
+      setOnlinePlayerCount(0);
     });
 
     socket.on("bettedUserInfo", (bettedUsers: BettedUserType[]) => {
       setBettedUsers(bettedUsers);
+    });
+
+    socket.on("simulatedBettedUserInfo", (wagers: BettedUserType[]) => {
+      setSimulatedBets(wagers);
+    });
+
+    socket.on("previousSimulatedHand", (wagers: BettedUserType[]) => {
+      setPreviousSimulatedBets(wagers);
+    });
+
+    socket.on("onlinePlayerCount", (count: number) => {
+      setOnlinePlayerCount(Number.isSafeInteger(count) ? Math.max(0, count) : 0);
     });
 
     socket.on("myBetState", (user: UserType) => {
@@ -340,6 +357,9 @@ export const Provider = ({ children }: any) => {
       socket.off("myBets");
       socket.off("gameState");
       socket.off("previousHand");
+      socket.off("simulatedBettedUserInfo");
+      socket.off("previousSimulatedHand");
+      socket.off("onlinePlayerCount");
       socket.off("finishGame");
       socket.off("getBetLimits");
       socket.off("recharge");
@@ -443,6 +463,9 @@ export const Provider = ({ children }: any) => {
         globalUserInfo,
         bettedUsers,
         previousHand,
+        simulatedBets,
+        previousSimulatedBets,
+        onlinePlayerCount,
         history,
         rechargeState,
         clearRechargeState: () => setRechargeState(false),

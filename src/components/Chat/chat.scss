@@ -88,7 +88,8 @@
     .online-wrapper {
       left: 50%;
       transform: translate(-50%);
-      font-size: 14px;
+      gap: 4px;
+      font-size: 12px;
       display: flex;
       position: absolute;
       align-items: center;
@@ -98,7 +99,7 @@
         height: 6px;
         background: #28a909;
         border-radius: 50%;
-        margin: 0 3px;
+        margin: 0;
       }
     }
 

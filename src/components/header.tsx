@@ -1,4 +1,5 @@
 import React from "react";
+import { FiArrowLeft, FiCreditCard } from "react-icons/fi";
 
 import "../index.scss";
 import Context from "../context";
@@ -10,9 +11,10 @@ interface HeaderProps {
 }
 
 export default function Header({ onLobby, onWallet }: HeaderProps = {}) {
-  const { userInfo } = React.useContext(Context)
+  const { userInfo, GameState, roundId } = React.useContext(Context)
 
   const [howto, setHowto] = React.useState<'howto' | 'short' | 'more' | 'fair' | ''>("howto");
+  const roundIsLive = GameState === "FLYING";
 
   return (
     <div className="header flex-none items-center">
@@ -21,12 +23,26 @@ export default function Header({ onLobby, onWallet }: HeaderProps = {}) {
           className="aviator-back"
           onClick={onLobby || (() => window.history.back())}
           aria-label="Back to lobby"
+          type="button"
         >
-          ‹
+          <FiArrowLeft aria-hidden="true" />
         </button>
-        <div className="aviator-title">AVIATOR</div>
+        <div className="game-brand-lockup">
+          <span className="game-brand-mark" aria-hidden="true">AC</span>
+          <span className="game-brand-copy">
+            <strong>AVIATOR CRASH MASTER</strong>
+            <small>LIVE PRACTICE ARENA</small>
+          </span>
+        </div>
+        <div className={`aviator-round-status ${roundIsLive ? "is-live" : ""}`}>
+          <i aria-hidden="true" />
+          <span>ROUND #{roundId || "—"}</span>
+          <small>{roundIsLive ? "IN FLIGHT" : "VIRTUAL PLAY"}</small>
+        </div>
         <div className="aviator-actions">
           <div className="aviator-balance">
+            <FiCreditCard aria-hidden="true" />
+            <span className="balance-label">CREDITS</span>
             <strong>{formatPKR(Number(userInfo.balance))}</strong>
           </div>
           <button
@@ -34,7 +50,7 @@ export default function Header({ onLobby, onWallet }: HeaderProps = {}) {
             onClick={onWallet}
             type="button"
           >
-            Deposit
+            Add credits
           </button>
           <button className="aviator-menu" onClick={() => setHowto("short")} aria-label="Menu" type="button">⋮</button>
         </div>

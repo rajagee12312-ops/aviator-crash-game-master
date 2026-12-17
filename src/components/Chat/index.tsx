@@ -20,6 +20,7 @@ export default function PerfectLiveChat() {
     msgData,
     setMsgData,
     toggleMsgTab,
+    onlinePlayerCount,
   } = useContext(Context);
   const [msgContent, setMsgContent] = useState<string>("");
   const [emojiPicker, setEmojiPicker] = useState<boolean>(false);
@@ -109,9 +110,13 @@ export default function PerfectLiveChat() {
       <div className="chat-block">
         <div className="wrapper">
           <div className="header">
-            <div className="online-wrapper position-absolute d-flex align-items-center">
+            <div
+              aria-label={`${onlinePlayerCount} real players online`}
+              className="online-wrapper position-absolute d-flex align-items-center"
+              role="status"
+            >
               <div className="green-circle"></div>
-              <span>1</span>
+              <span>{onlinePlayerCount} online</span>
             </div>
             <div className="buttons">
               <button
