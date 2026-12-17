@@ -4,7 +4,6 @@ import React from "react";
 import "./crash.scss";
 import Unity from "react-unity-webgl";
 import Context from "../../context";
-import { getSimulatedPlayerCount } from "../../utils/simulated-activity";
 
 export default function WebGLStarter() {
 	const {
@@ -15,6 +14,7 @@ export default function WebGLStarter() {
 		multiplierRate,
 		durationMs,
 		roundId,
+		simulatedBets,
 		unityState,
 		myUnityContext,
 		setCurrentTarget,
@@ -29,7 +29,7 @@ export default function WebGLStarter() {
 		0,
 		Number(durationMs || 0) - (clockNow + serverClockOffsetRef.current - Number(time || 0))
 	);
-	const simulatedPlayerCount = getSimulatedPlayerCount(Number(roundId) || 1000);
+	const simulatedPlayerCount = simulatedBets.length;
 
 	React.useEffect(() => {
 		if (GameState === "FLYING") {
@@ -260,11 +260,11 @@ export default function WebGLStarter() {
 						</svg>
 						{!introVisible && <div
 							className="players-playing simulated-players-playing"
-							aria-label={`${simulatedPlayerCount} simulated players; demo sample activity excluded from player and wager totals`}
+							aria-label={`${simulatedPlayerCount} simulated players; not online and excluded from real player and wager totals`}
 						>
 							<span className="players-live-dot" aria-hidden="true" />
-							<strong>{simulatedPlayerCount} SIM PLAYERS</strong>
-							<small>demo activity</small>
+							<strong>{simulatedPlayerCount} SIMULATED PLAYERS</strong>
+							<small>demo bets · not online</small>
 						</div>}
 					</>
 				)}
@@ -282,18 +282,26 @@ export default function WebGLStarter() {
 						aria-label="Aviator round introduction"
 					>
 						<div className="pre-round-brand">
-							<svg className="pre-round-plane" viewBox="0 0 120 64" aria-hidden="true">
-								<path d="M4 35 46 27 72 8q8-6 18-5L80 25l35 9q5 1 1 5l-41-2-29 17q-7 3-14 1l14-17-35 3q-8 0-7-6Z" fill="url(#introPlaneRed)" />
-								<defs>
-									<linearGradient id="introPlaneRed" x1="0" y1="0" x2="1" y2="1">
-										<stop offset="0%" stopColor="#ff7693" />
-										<stop offset="100%" stopColor="#c80036" />
-									</linearGradient>
-								</defs>
-							</svg>
-							<div>
-								<strong>AVIATOR</strong>
-								<span>FLIGHT GAME</span>
+							<div className="partner-brand-lockup" aria-label="UFC Aviator official partner and SPRIBE official game">
+								<div className="partner-brand-main">
+									<strong className="ufc-brand" aria-label="UFC">UFC</strong>
+									<span className="partner-brand-divider" aria-hidden="true">×</span>
+									<div className="aviator-partner-brand">
+										<svg className="aviator-partner-plane" viewBox="0 0 88 48" aria-hidden="true">
+											<path d="M5 29 30 24 50 9q5-4 12-4l-7 15 25 7q5 1 3 5l-29-2-19 12q-6 3-12 1l10-12-24 3q-5 0-4-5Z" />
+											<path d="M43 23 55 12l13-5 3 5-15 14Z" fill="#fff" opacity=".22" />
+										</svg>
+										<strong>Aviator</strong>
+									</div>
+								</div>
+								<span className="partner-official-line">OFFICIAL PARTNERS</span>
+								<div className="spribe-brand-row">
+									<strong className="spribe-brand" aria-label="SPRIBE">SPRIBE</strong>
+									<div className="spribe-game-meta">
+										<strong>Official Game</strong>
+										<span>Since 2019</span>
+									</div>
+								</div>
 							</div>
 						</div>
 						<div className="pre-round-round-heading">ROUND STATUS</div>

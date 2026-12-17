@@ -2305,6 +2305,10 @@ $btn-color: linear-gradient (90deg, rgb(43, 35, 87) 0%, rgb(43, 35, 87) 100%);
   color: #5fd58b;
 }
 
+.bets-multiplier.lost {
+  color: #ef7688;
+}
+
 .bets-profit.negative {
   color: #ef7688;
 }
@@ -2785,6 +2789,11 @@ $btn-color: linear-gradient (90deg, rgb(43, 35, 87) 0%, rgb(43, 35, 87) 100%);
   font-size: 8px;
 }
 
+.players-playing.simulated-players-playing .players-live-dot {
+  background: #ff8295;
+  box-shadow: none;
+}
+
 .players-playing.simulated-players-playing strong {
   color: #ffbec9;
   font-size: 8px;
@@ -2853,33 +2862,238 @@ $btn-color: linear-gradient (90deg, rgb(43, 35, 87) 0%, rgb(43, 35, 87) 100%);
   gap: 10px;
 }
 
-.pre-round-plane {
-  width: clamp(54px, 8vw, 94px);
-  filter: drop-shadow(0 3px 11px rgba(255, 34, 81, 0.5));
-}
-
-.pre-round-brand > div {
+.partner-brand-lockup {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
+  gap: clamp(5px, 0.9vh, 9px);
+  width: min(520px, 94%);
+  color: #fff;
+  filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.48));
+}
+
+.partner-brand-main {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 2vw, 22px);
+  width: 100%;
+  white-space: nowrap;
+}
+
+.ufc-brand {
+  color: #dc1231;
+  font-family: Impact, "Arial Black", sans-serif;
+  font-size: clamp(52px, 9vw, 96px);
+  font-style: italic;
+  font-weight: 900;
+  line-height: 0.82;
+  letter-spacing: clamp(-5px, -0.35vw, -2px);
+  text-transform: uppercase;
+  text-shadow:
+    0 3px 0 rgba(150, 0, 25, 0.42),
+    0 10px 28px rgba(212, 18, 49, 0.24);
+  transform: skew(-8deg);
+}
+
+.partner-brand-divider {
+  color: rgba(255, 255, 255, 0.92);
+  font-family: "Arial Black", Impact, sans-serif;
+  font-size: clamp(22px, 3.2vw, 38px);
+  font-weight: 900;
   line-height: 1;
 }
 
-.pre-round-brand strong {
+.aviator-partner-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: clamp(118px, 20vw, 210px);
   color: #ff4568;
-  font-size: clamp(22px, 3.2vw, 37px);
-  font-style: italic;
-  font-weight: 900;
-  letter-spacing: 1px;
-  text-shadow: 0 3px 15px rgba(255, 24, 73, 0.32);
+  line-height: 0.78;
 }
 
-.pre-round-brand span {
-  margin-top: 5px;
-  color: #a8adbf;
-  font-size: 8px;
+.aviator-partner-plane {
+  width: clamp(78px, 13vw, 142px);
+  height: auto;
+  overflow: visible;
+  fill: #ff4568;
+  filter: drop-shadow(0 5px 12px rgba(255, 34, 78, 0.42));
+  transform: translateY(2px);
+}
+
+.aviator-partner-brand strong {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(28px, 5vw, 54px);
+  font-style: italic;
   font-weight: 800;
-  letter-spacing: 2.4px;
+  letter-spacing: clamp(-3px, -0.18vw, -1px);
+  text-shadow: 0 4px 18px rgba(255, 34, 78, 0.34);
+}
+
+.partner-official-line {
+  color: #fff;
+  font-family: "Arial Black", Impact, sans-serif;
+  font-size: clamp(11px, 1.8vw, 20px);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: clamp(3px, 0.7vw, 8px);
+  text-transform: uppercase;
+}
+
+.spribe-brand-row {
+  display: flex;
+  align-items: center;
+  gap: clamp(8px, 1.5vw, 16px);
+  margin-top: 1px;
+  padding-top: clamp(5px, 0.8vh, 8px);
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.spribe-brand {
+  color: #f7f8fb;
+  font-family: "Arial Black", Impact, sans-serif;
+  font-size: clamp(20px, 3.8vw, 42px);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: clamp(1px, 0.3vw, 4px);
+  text-transform: uppercase;
+}
+
+.spribe-game-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding-left: clamp(8px, 1.5vw, 16px);
+  border-left: 1px solid rgba(255, 255, 255, 0.24);
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.spribe-game-meta strong {
+  color: #fff;
+  font-size: clamp(8px, 1.1vw, 12px);
+  letter-spacing: clamp(1px, 0.22vw, 3px);
+}
+
+.spribe-game-meta span {
+  color: #d0d4df;
+  font-size: clamp(7px, 0.95vw, 10px);
+  font-weight: 800;
+  letter-spacing: clamp(1px, 0.2vw, 2px);
+}
+
+.flight-brand-lockup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1;
+  filter: drop-shadow(0 5px 18px rgba(0, 0, 0, 0.42));
+}
+
+.flight-brand-main {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(7px, 1vw, 12px);
+  white-space: nowrap;
+}
+
+.flight-brand-flight {
+  color: #fff;
+  font-family: "Arial Black", Impact, sans-serif;
+  font-size: clamp(34px, 5.2vw, 58px);
+  font-style: italic;
+  font-weight: 900;
+  letter-spacing: -1.5px;
+  text-shadow: 0 2px 12px rgba(255, 255, 255, 0.12);
+}
+
+.flight-brand-divider {
+  color: #fff;
+  font-family: "Arial Black", Impact, sans-serif;
+  font-size: clamp(26px, 4vw, 46px);
+  font-weight: 900;
+  opacity: 0.9;
+}
+
+.flight-brand-arcade {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  color: #ff4568;
+}
+
+.flight-brand-arcade strong {
+  font-size: clamp(17px, 2.4vw, 27px);
+  font-style: italic;
+  font-weight: 900;
+  letter-spacing: clamp(1px, 0.35vw, 4px);
+  text-shadow: 0 3px 16px rgba(255, 24, 73, 0.38);
+}
+
+.flight-brand-plane {
+  width: clamp(36px, 5vw, 56px);
+  height: auto;
+  overflow: visible;
+  fill: #ff4568;
+  filter: drop-shadow(0 2px 7px rgba(255, 24, 73, 0.42));
+}
+
+.flight-brand-tagline {
+  margin-top: clamp(3px, 0.5vh, 6px);
+  color: #fff;
+  font-size: clamp(8px, 1.1vw, 12px);
+  font-weight: 900;
+  letter-spacing: clamp(2px, 0.55vw, 6px);
+}
+
+.flight-practice-badge {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: clamp(8px, 1.2vh, 13px);
+  min-height: clamp(34px, 5vh, 48px);
+  padding: 6px 12px;
+  border: 1px solid rgba(172, 255, 90, 0.5);
+  border-radius: 6px;
+  background: rgba(31, 57, 16, 0.82);
+  box-shadow: inset 0 0 18px rgba(137, 255, 56, 0.09), 0 0 14px rgba(91, 190, 42, 0.12);
+}
+
+.flight-practice-indicator {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border-radius: 50%;
+  background: #75ef47;
+  box-shadow: 0 0 8px rgba(117, 239, 71, 0.75);
+}
+
+.flight-practice-badge > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.flight-practice-badge strong {
+  color: #f5ffe9;
+  font-size: clamp(9px, 1.25vw, 13px);
+  font-weight: 900;
+  letter-spacing: 0.7px;
+}
+
+.flight-practice-badge div span {
+  color: #b6d59f;
+  font-size: clamp(6px, 0.8vw, 8px);
+  font-weight: 800;
+  line-height: 1.25;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
 }
 
 .pre-round-round-heading {
@@ -2986,18 +3200,105 @@ $btn-color: linear-gradient (90deg, rgb(43, 35, 87) 0%, rgb(43, 35, 87) 100%);
     gap: 5px;
   }
 
-  .pre-round-plane {
-    width: 39px;
+  .partner-brand-lockup {
+    gap: 3px;
   }
 
-  .pre-round-brand strong {
+  .partner-brand-main {
+    gap: 7px;
+  }
+
+  .ufc-brand {
+    font-size: 38px;
+  }
+
+  .partner-brand-divider {
     font-size: 16px;
   }
 
-  .pre-round-brand span {
+  .aviator-partner-brand {
+    min-width: 82px;
+  }
+
+  .aviator-partner-plane {
+    width: 54px;
+  }
+
+  .aviator-partner-brand strong {
+    font-size: 22px;
+  }
+
+  .partner-official-line {
+    font-size: 7px;
+    letter-spacing: 2px;
+  }
+
+  .spribe-brand-row {
+    gap: 6px;
+    padding-top: 3px;
+  }
+
+  .spribe-brand {
+    font-size: 16px;
+  }
+
+  .spribe-game-meta {
+    gap: 1px;
+    padding-left: 6px;
+  }
+
+  .spribe-game-meta strong {
+    font-size: 6px;
+  }
+
+  .spribe-game-meta span {
+    font-size: 5px;
+  }
+
+  .flight-brand-main {
+    gap: 5px;
+  }
+
+  .flight-brand-flight {
+    font-size: 20px;
+  }
+
+  .flight-brand-divider {
+    font-size: 17px;
+  }
+
+  .flight-brand-arcade strong {
+    font-size: 11px;
+  }
+
+  .flight-brand-plane {
+    width: 28px;
+  }
+
+  .flight-brand-tagline {
     margin-top: 2px;
     font-size: 6px;
-    letter-spacing: 1.2px;
+    letter-spacing: 1.4px;
+  }
+
+  .flight-practice-badge {
+    min-height: 25px;
+    margin-top: 5px;
+    padding: 3px 7px;
+  }
+
+  .flight-practice-indicator {
+    width: 6px;
+    height: 6px;
+    flex-basis: 6px;
+  }
+
+  .flight-practice-badge strong {
+    font-size: 7px;
+  }
+
+  .flight-practice-badge div span {
+    font-size: 5px;
   }
 
   .pre-round-round-heading {
@@ -3047,5 +3348,377 @@ $btn-color: linear-gradient (90deg, rgb(43, 35, 87) 0%, rgb(43, 35, 87) 100%);
   .pre-round-credit-note {
     font-size: 6px;
     letter-spacing: 0.5px;
+  }
+}
+
+.main-container {
+  padding-top: 70px !important;
+  background:
+    radial-gradient(ellipse at 50% 0, rgba(62, 195, 175, .045), transparent 40%),
+    #080d16 !important;
+}
+
+.header {
+  height: 70px !important;
+  border-bottom: 1px solid rgba(148, 174, 205, .14);
+  background: rgba(8, 13, 22, .94);
+  backdrop-filter: blur(18px);
+}
+
+.header-container {
+  display: grid !important;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 12px;
+  max-width: 1600px;
+  margin: 0 auto;
+  padding: 0 22px;
+  background: transparent !important;
+}
+
+.aviator-back {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(150, 177, 209, .16);
+  border-radius: 12px;
+  color: #b6c4d5;
+  background: #121b29;
+  font-size: 16px;
+  line-height: 1;
+  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+
+.aviator-back:hover {
+  border-color: rgba(105, 228, 208, .4);
+  color: #7ce2d2;
+  background: #172531;
+}
+
+.game-brand-lockup {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.game-brand-mark {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid rgba(151, 255, 226, .42);
+  border-radius: 11px;
+  color: #061410;
+  background: linear-gradient(145deg, #72edd9, #a4e982);
+  box-shadow: 0 4px 18px rgba(67, 212, 188, .14);
+  font-size: 11px;
+  font-weight: 1000;
+  letter-spacing: -1px;
+}
+
+.game-brand-copy {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.game-brand-copy strong {
+  overflow: hidden;
+  color: #f0f5fb;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-brand-copy small {
+  color: #7c8da3;
+  font-size: 7px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+}
+
+.aviator-round-status {
+  display: inline-flex;
+  align-items: center;
+  justify-self: center;
+  gap: 8px;
+  color: #acb9c9;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: .8px;
+  white-space: nowrap;
+}
+
+.aviator-round-status i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #8796aa;
+}
+
+.aviator-round-status.is-live {
+  color: #7de1d1;
+}
+
+.aviator-round-status.is-live i {
+  background: #6de0ca;
+  box-shadow: 0 0 12px rgba(89, 228, 201, .65);
+}
+
+.aviator-round-status small {
+  padding: 5px 7px;
+  border: 1px solid rgba(139, 158, 183, .16);
+  border-radius: 999px;
+  color: #91a1b5;
+  font-size: 7px;
+  letter-spacing: .7px;
+}
+
+.aviator-actions {
+  gap: 8px;
+}
+
+.aviator-balance {
+  min-width: 0;
+  height: 42px;
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-rows: auto auto;
+  align-content: center;
+  justify-content: center;
+  gap: 1px 7px;
+  padding: 0 13px;
+  border: 1px solid rgba(150, 177, 209, .14);
+  border-radius: 12px;
+  color: #76ddcf;
+  background: #121b29;
+}
+
+.aviator-balance svg {
+  grid-row: 1 / 3;
+  align-self: center;
+  color: #67cfc2;
+  font-size: 14px;
+}
+
+.aviator-balance .balance-label {
+  color: #8292a7;
+  font-size: 6px;
+  font-weight: 900;
+  letter-spacing: 1.1px;
+}
+
+.aviator-balance strong {
+  color: #e8f4f2;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.aviator-deposit {
+  min-width: 100px;
+  height: 42px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 11px;
+  color: #071510;
+  background: linear-gradient(105deg, #72e8d4, #a6e982);
+  box-shadow: 0 5px 15px rgba(72, 207, 183, .1);
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: none;
+  transition: filter 140ms ease, transform 140ms ease;
+}
+
+.aviator-deposit:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+}
+
+.aviator-menu {
+  width: 40px;
+  height: 40px;
+  border: 1px solid rgba(150, 177, 209, .15);
+  border-radius: 11px;
+  color: #b4c3d4;
+  background: #121b29;
+  font-size: 22px;
+}
+
+.aviator-menu:hover {
+  border-color: rgba(105, 228, 208, .35);
+  color: #79dfd0;
+}
+
+.game-play {
+  background: transparent !important;
+}
+
+.history-bar,
+.round-label {
+  border-color: rgba(148, 174, 205, .11) !important;
+  background: #111a27 !important;
+}
+
+.round-label {
+  color: #92a4b9;
+  font-size: 11px;
+}
+
+.stage-board .stage-canvas {
+  border: 1px solid rgba(148, 174, 205, .13) !important;
+  border-radius: 14px;
+  background:
+    radial-gradient(ellipse at 52% 85%, rgba(35, 188, 167, .09), transparent 44%),
+    linear-gradient(150deg, #101a28, #101522) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .025);
+}
+
+.bet-controls {
+  border-color: rgba(148, 174, 205, .12);
+  border-radius: 0 0 14px 14px;
+  background: #101824 !important;
+}
+
+.info-board .bets-block {
+  border-color: rgba(148, 174, 205, .14);
+  background: #101824 !important;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .13);
+}
+
+.info-board .bets-sidebar-header,
+.info-board .bets-summary {
+  border-color: rgba(148, 174, 205, .11);
+}
+
+@media (max-width: 699.98px) {
+  .main-container {
+    padding-top: 62px !important;
+  }
+
+  .header {
+    height: 62px !important;
+  }
+
+  .header-container {
+    gap: 7px;
+    padding: 0 10px;
+  }
+
+  .aviator-back {
+    width: 35px;
+    height: 35px;
+    border-radius: 10px;
+  }
+
+  .game-brand-lockup {
+    gap: 7px;
+  }
+
+  .game-brand-mark {
+    width: 31px;
+    height: 31px;
+    border-radius: 9px;
+    font-size: 10px;
+  }
+
+  .game-brand-copy strong {
+    font-size: 8px;
+    letter-spacing: .55px;
+  }
+
+  .game-brand-copy small {
+    font-size: 6px;
+    letter-spacing: 1px;
+  }
+
+  .aviator-round-status {
+    gap: 5px;
+    font-size: 7px;
+    letter-spacing: .3px;
+  }
+
+  .aviator-round-status i {
+    width: 6px;
+    height: 6px;
+  }
+
+  .aviator-round-status small {
+    display: none;
+  }
+
+  .aviator-actions {
+    height: auto;
+    gap: 5px;
+  }
+
+  .aviator-balance {
+    height: 35px;
+    gap: 1px 4px;
+    padding: 0 7px;
+    border-radius: 9px;
+  }
+
+  .aviator-balance svg {
+    font-size: 11px;
+  }
+
+  .aviator-balance .balance-label {
+    font-size: 5px;
+  }
+
+  .aviator-balance strong {
+    font-size: 9px;
+  }
+
+  .aviator-deposit {
+    min-width: 0;
+    height: 35px;
+    padding: 0 9px;
+    border-radius: 9px;
+    font-size: 8px;
+  }
+
+  .aviator-menu {
+    width: 34px;
+    height: 35px;
+    border-radius: 9px;
+    font-size: 19px;
+  }
+
+  .stage-board .stage-canvas {
+    border-radius: 12px;
+  }
+}
+
+@media (max-width: 390px) {
+  .header-container {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 5px;
+    padding: 0 7px;
+  }
+
+  .game-brand-copy small,
+  .aviator-balance .balance-label,
+  .aviator-round-status {
+    display: none;
+  }
+
+  .aviator-balance svg {
+    display: none;
+  }
+
+  .aviator-balance {
+    padding: 0 5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aviator-back,
+  .aviator-deposit {
+    transition: none;
   }
 }

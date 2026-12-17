@@ -7,17 +7,15 @@ import TopHistory from "./top-history";
 import Context from "../../context";
 import { BettedUserType } from "../../utils/interfaces";
 import { formatPKR } from "../../utils/currency";
-import { getSimulatedPlayerCount, getSimulatedRoundWagers } from "../../utils/simulated-activity";
 
 export default function BetsUsers() {
   const {
     previousHand,
     bettedUsers,
+    simulatedBets,
+    previousSimulatedBets,
+    onlinePlayerCount,
     getMyBets,
-    history,
-    roundId,
-    GameState,
-    currentNum,
   } = React.useContext(Context);
   const [headerType, setHeaderType] = React.useState("all");
   const [allData, setAllData] = React.useState<BettedUserType[]>([]);
@@ -42,35 +40,15 @@ export default function BetsUsers() {
 
   const totalBet = allData.reduce((total, bet) => total + Number(bet.betAmount || 0), 0);
   const playerCount = new Set(allData.map((bet) => bet.playerId || bet.name)).size;
-  const currentRoundId = Number(roundId) || 1000;
-  const currentRoundComplete = ["CRASHED", "NEXT ROUND", "WAITING"].includes(GameState);
-  const simulatedRoundId = pre
-    ? Math.max(1000, currentRoundId - (currentRoundComplete ? 0 : 1))
-    : currentRoundId;
-  const simulatedFinalMultiplier = pre
-    ? history[0]
-    : currentRoundComplete && history.length > 0
-      ? history[0]
-      : undefined;
-  const simulatedRows = React.useMemo(
-    () => getSimulatedRoundWagers(
-      simulatedRoundId,
-      pre ? "CRASHED" : GameState,
-      Number(currentNum) || 1,
-      simulatedFinalMultiplier
-    ),
-    [currentNum, GameState, pre, simulatedFinalMultiplier, simulatedRoundId]
-  );
-  const simulatedPlayerCount = getSimulatedPlayerCount(simulatedRoundId);
+  const simulatedRows = pre ? previousSimulatedBets : simulatedBets;
+  const simulatedPlayerCount = new Set(
+    simulatedRows.map((bet) => bet.playerId || bet.name)
+  ).size;
   const visibleData = headerType === "cashouts"
     ? allData.filter((bet) => bet.cashouted)
-    : headerType === "players"
-      ? allData.filter((bet) => !bet.cashouted && !bet.resolved)
     : allData;
   const visibleSimulatedRows = headerType === "cashouts"
     ? simulatedRows.filter((bet) => bet.cashouted)
-    : headerType === "players"
-      ? simulatedRows.filter((bet) => !bet.cashouted && !bet.resolved)
       : simulatedRows;
   const sectionTitle = header.find((item) => item.type === headerType)?.value || "All Bets";
 
@@ -92,11 +70,15 @@ export default function BetsUsers() {
           <>
             <div className="bets-summary">
               <div><span>Total bet</span><strong>{formatPKR(totalBet)}</strong></div>
-              <div><span>Players</span><strong>{playerCount}</strong></div>
+              <div><span>Real bettors</span><strong>{playerCount}</strong></div>
+              <div aria-label={`${onlinePlayerCount} real players online`}>
+                <span>Online now</span>
+                <strong>{onlinePlayerCount}</strong>
+              </div>
               <div className="simulated-activity-summary" role="note">
                 <span>Simulated players</span>
                 <strong>{simulatedPlayerCount}</strong>
-                <small>Demo activity only; excluded from totals.</small>
+                <small>Demo wagers only; excluded from online count and totals.</small>
               </div>
               <button
                 className={`previous-hand-button ${pre ? "selected" : ""}`}
@@ -131,7 +113,7 @@ export default function BetsUsers() {
                   emptyMessage={headerType === "cashouts"
                     ? "No cashouts yet."
                     : headerType === "players"
-                      ? "No active wagers right now."
+                      ? "No player activity yet."
                       : "No connected-player wagers yet."}
                 />
               ) : headerType === "my" ? (

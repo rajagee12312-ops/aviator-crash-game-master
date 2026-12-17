@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0a0a0f">
+    <meta name="description" content="Aviator Signal Desk - Controlled Demo System">
+    <title>Aviator Signal 12</title>
+    <link rel="stylesheet" href="/prediction/styles.css">
+  </head>
+  <body>
+    <main class="signal-shell">
+      <header class="signal-header">
+        <div class="brand-row">
+          <div class="brand-logo">
+            <span class="brand-mark">S</span>
+            <span class="brand-text">SIGNAL 12</span>
+          </div>
+          <div class="feed-status">
+            <span class="feed-dot"></span>
+            <span class="feed-text">SECURE FEED</span>
+          </div>
+        </div>
+        <div class="signal-meta">
+          <div class="meta-item">
+            <span class="meta-label">DATE</span>
+            <span class="meta-value" id="signal-date">—</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">TIME</span>
+            <span class="meta-value" id="signal-time">—</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">ROUND</span>
+            <span class="meta-value" id="signal-round">—</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">ONLINE</span>
+            <span class="meta-value" id="signal-online">OFFLINE</span>
+          </div>
+        </div>
+      </header>
+
+      <section class="prediction-card" aria-label="Aviator signal">
+        <div class="signal-display">
+          <div class="signal-label">PREDICTED CRASH POINT</div>
+          <div class="multiplier-display">
+            <strong id="signal-multiplier">—</strong>
+            <span class="multiplier-suffix">x</span>
+          </div>
+          <div class="signal-status" id="signal-status">SCANNING</div>
+        </div>
+
+        <button class="scan-btn" id="scan-btn" type="button">
+          <span class="scan-text">RUN SCAN</span>
+          <span class="scan-icon">▶</span>
+        </button>
+      </section>
+
+      <section class="round-info">
+        <div class="round-detail">
+          <span class="round-label">ROUND ID</span>
+          <span class="round-value" id="round-id-value">—</span>
+        </div>
+        <div class="round-detail">
+          <span class="round-label">PHASE</span>
+          <span class="round-value" id="round-phase">—</span>
+        </div>
+        <div class="round-detail">
+          <span class="round-label">MODE</span>
+          <span class="round-value" id="round-mode">—</span>
+        </div>
+      </section>
+
+      <section class="history-card" aria-label="Signal history">
+        <div class="history-heading">
+          <div>
+            <p class="eyebrow">HISTORY</p>
+            <h2>Recent Signals</h2>
+          </div>
+        </div>
+        <div class="history-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Round</th>
+                <th scope="col">Signal</th>
+                <th scope="col">Actual</th>
+                <th scope="col">Result</th>
+              </tr>
+            </thead>
+            <tbody id="signal-records"></tbody>
+          </table>
+          <p class="history-empty" id="history-empty">No signals yet.</p>
+        </div>
+      </section>
+
+      <footer class="disclaimer">
+        <strong>Demo mode only — not a guaranteed result.</strong>
+        <span>Controlled demo system. Does not predict real-world Aviator outcomes.</span>
+      </footer>
+    </main>
+    <script src="/prediction/app.js" defer></script>
+  </body>
+</html>

@@ -64,15 +64,30 @@ export interface DemoAccount {
     username: string;
     email: string;
     balance: number;
+    isAdmin?: boolean;
 }
 
 export interface DemoWalletTransaction {
     id: string;
-    type: "deposit" | "withdraw";
+    type: "deposit" | "withdraw" | "bet_debit" | "cashout_payout" | "bet_refund" | "arcade_bet" | "arcade_payout";
     amount: number;
+    balanceChange?: number;
     balanceAfter: number;
     createdAt: string;
     mode: "demo";
+    wagerId?: string;
+    roundId?: number;
+    gameId?: "dice" | "coin-flip" | "plinko";
+    gameName?: string;
+    gameOutcome?: {
+        choice?: string | number;
+        roll?: number;
+        landed?: "heads" | "tails";
+        path?: number[];
+        slot?: number;
+        multiplier: number;
+        won: boolean;
+    };
 }
 
 export interface PlayerType {
@@ -167,6 +182,9 @@ export interface ContextType extends GameBetLimit, UserStatusType, GameStatusTyp
     globalUserInfo: UserType;
     bettedUsers: BettedUserType[];
     previousHand: BettedUserType[];
+    simulatedBets: BettedUserType[];
+    previousSimulatedBets: BettedUserType[];
+    onlinePlayerCount: number;
     history: number[];
     rechargeState: boolean;
     secure: boolean;

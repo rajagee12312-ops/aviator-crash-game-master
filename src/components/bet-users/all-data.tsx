@@ -16,7 +16,7 @@ export default function AllData({ allData, simulatedRows, emptyMessage }: AllDat
       : bet.resolved
         ? `${Number(bet.target).toFixed(2)}x`
         : "—";
-    const profit = bet.resolved ? Number(bet.profit || 0) : null;
+    const profit = bet.cashouted || bet.resolved ? Number(bet.profit || 0) : null;
 
     return (
       <div
@@ -26,10 +26,22 @@ export default function AllData({ allData, simulatedRows, emptyMessage }: AllDat
         <div className="bets-player">
           <span aria-hidden="true" className="bets-avatar">{name.charAt(0).toUpperCase()}</span>
           <span className="bets-player-name" title={name}>{name}</span>
-          {bet.isSimulated && <span className="simulated-bet-tag">SIM</span>}
+          {bet.isSimulated && (
+            <span aria-label="Simulated player" className="simulated-bet-tag" title="Simulated player">
+              SIM
+            </span>
+          )}
         </div>
         <span className="bets-amount">{formatPKR(bet.betAmount)}</span>
-        <span className={bet.cashouted ? "bets-multiplier won" : "bets-multiplier"}>
+        <span
+          aria-label={bet.resolved && !bet.cashouted
+            ? `Crashed at ${Number(bet.target).toFixed(2)}x`
+            : undefined}
+          className={`bets-multiplier ${bet.cashouted ? "won" : ""} ${bet.resolved && !bet.cashouted ? "lost" : ""}`}
+          title={bet.resolved && !bet.cashouted
+            ? `Crashed at ${Number(bet.target).toFixed(2)}x; no cashout`
+            : undefined}
+        >
           {multiplier}
         </span>
         <span className={`bets-profit ${profit !== null && profit > 0 ? "positive" : ""} ${profit !== null && profit < 0 ? "negative" : ""}`}>
@@ -48,13 +60,15 @@ export default function AllData({ allData, simulatedRows, emptyMessage }: AllDat
         <span>Profit<br />PKR</span>
       </div>
       <div className="bets-table-body">
-        {!allData.length && <div className="bets-empty">{emptyMessage}</div>}
+        {!allData.length && !simulatedRows.length && (
+          <div className="bets-empty">{emptyMessage}</div>
+        )}
         {allData.map(renderWager)}
         {simulatedRows.length > 0 && (
           <>
             <div className="simulated-feed-divider">
-              <strong>SIMULATED SAMPLE WAGERS</strong>
-              <span>Demo sample wagers; excluded from totals.</span>
+              <strong>SIMULATED PLAYERS</strong>
+              <span>Demo wagers only; excluded from real counts and totals.</span>
             </div>
             {simulatedRows.map(renderWager)}
           </>
